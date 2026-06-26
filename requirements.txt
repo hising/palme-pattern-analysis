@@ -1,0 +1,7 @@
+requests
+mwparserfromhell
+sentence-transformers
+umap-learn
+hdbscan
+pandas
+numpy
