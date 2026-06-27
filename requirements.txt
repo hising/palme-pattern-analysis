@@ -5,3 +5,4 @@ umap-learn
 hdbscan
 pandas
 numpy
+pyarrow

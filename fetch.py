@@ -1,86 +1,83 @@
 """
-Fetch the Avsnitt index from wpu.nu via the MediaWiki API and parse it
-into a structured CSV with columns: code, title, description.
+Fetch all Avsnitt entries from wpu.nu via the Semantic MediaWiki API
+and save them as a CSV with columns: code, title.
 """
 
 import csv
-import re
 import sys
 
-import mwparserfromhell
 import requests
 
 API_URL = "https://wpu.nu/api.php"
-PAGE_TITLE = "Avsnitt"
 OUTPUT_FILE = "avsnitt.csv"
+PAGE_SIZE = 500
 
 
-def fetch_wikitext(title: str) -> str:
-    resp = requests.get(
-        API_URL,
-        params={
-            "action": "query",
-            "titles": title,
-            "prop": "revisions",
-            "rvprop": "content",
-            "rvslots": "main",
-            "format": "json",
-            "formatversion": "2",
-        },
-        timeout=30,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    pages = data["query"]["pages"]
-    if not pages or "missing" in pages[0]:
-        sys.exit(f"Page '{title}' not found.")
-    return pages[0]["revisions"][0]["slots"]["main"]["content"]
-
-
-def parse_entries(wikitext: str) -> list[dict]:
-    wikicode = mwparserfromhell.parse(wikitext)
+def fetch_all() -> list[dict]:
     entries = []
+    offset = 0
 
-    for section in wikicode.get_sections(levels=[2, 3, 4], include_headings=True):
-        heading = section.filter_headings()
-        if not heading:
-            continue
+    while True:
+        resp = requests.get(
+            API_URL,
+            params={
+                "action": "ask",
+                "query": (
+                    "[[Kategori:Avsnitt_utan_nummer]]"
+                    "|?Har Rubrik"
+                    "|?Har Avsnittsbokstav"
+                    f"|limit={PAGE_SIZE}"
+                    f"|offset={offset}"
+                    "|sort=Har Avsnittsbokstav"
+                    "|order=asc"
+                ),
+                "format": "json",
+            },
+            timeout=30,
+        )
+        resp.raise_for_status()
+        data = resp.json()
 
-        raw_heading = heading[0].title.strip_code().strip()
+        results = data.get("query", {}).get("results", {})
+        if not results:
+            break
 
-        # Expect format "CODE - Title" or just a heading
-        match = re.match(r"^([A-ZÅÄÖ]{1,4})\s*[-–]\s*(.+)$", raw_heading)
-        if match:
-            code = match.group(1).strip()
-            title = match.group(2).strip()
-        else:
-            code = ""
-            title = raw_heading
+        for _key, page in results.items():
+            printouts = page.get("printouts", {})
+            rubrik_list = printouts.get("Har Rubrik", [])
+            bokstav_list = printouts.get("Har Avsnittsbokstav", [])
 
-        # Everything after the heading, stripped of markup
-        body = section.strip_code().strip()
-        # Remove the heading text itself from the body
-        description = body.replace(raw_heading, "").strip()
+            code = bokstav_list[0] if bokstav_list else ""
+            title = rubrik_list[0] if rubrik_list else ""
 
-        entries.append({"code": code, "title": title, "description": description})
+            # Strip HTML line breaks that SMW returns
+            if isinstance(title, str):
+                title = title.replace("<br>", " ").replace("<br />", " ").strip()
+
+            entries.append({"code": code, "title": title, "url": page.get("fullurl", "")})
+
+        next_offset = data.get("query-continue-offset")
+        if next_offset is None or len(results) < PAGE_SIZE:
+            break
+        offset = next_offset
 
     return entries
 
 
 def save_csv(entries: list[dict], path: str) -> None:
     with open(path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["code", "title", "description"])
+        writer = csv.DictWriter(f, fieldnames=["code", "title", "url"])
         writer.writeheader()
         writer.writerows(entries)
 
 
 if __name__ == "__main__":
-    print(f"Fetching '{PAGE_TITLE}' from {API_URL} ...")
-    wikitext = fetch_wikitext(PAGE_TITLE)
+    print(f"Fetching entries from {API_URL} ...")
+    entries = fetch_all()
 
-    print("Parsing entries ...")
-    entries = parse_entries(wikitext)
-    print(f"  Found {len(entries)} entries.")
+    if not entries:
+        sys.exit("No entries found.")
 
+    print(f"Found {len(entries)} entries.")
     save_csv(entries, OUTPUT_FILE)
     print(f"Saved to {OUTPUT_FILE}")

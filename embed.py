@@ -16,7 +16,7 @@ if __name__ == "__main__":
 
     # Combine code + title + description into one string for embedding
     texts = (
-        "passage: " + df["code"].fillna("") + " " + df["title"].fillna("") + " " + df["description"].fillna("")
+        "passage: " + df["code"].fillna("") + " " + df["title"].fillna("")
     ).tolist()
 
     print(f"Loading model '{MODEL_NAME}' ...")
@@ -25,9 +25,7 @@ if __name__ == "__main__":
     print(f"Embedding {len(texts)} entries ...")
     embeddings = model.encode(texts, show_progress_bar=True, normalize_embeddings=True)
 
-    df_out = df.copy()
-    for i, col in enumerate(range(embeddings.shape[1])):
-        df_out[f"emb_{i}"] = embeddings[:, i]
-
+    emb_df = pd.DataFrame(embeddings, columns=[f"emb_{i}" for i in range(embeddings.shape[1])])
+    df_out = pd.concat([df.reset_index(drop=True), emb_df], axis=1)
     df_out.to_parquet(OUTPUT_FILE, index=False)
     print(f"Saved embeddings to {OUTPUT_FILE}")
