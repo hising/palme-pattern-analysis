@@ -6,3 +6,4 @@ hdbscan
 pandas
 numpy
 pyarrow
+plotly
